@@ -27,3 +27,25 @@ jobs:
           build-mode: none
           dependency-caching: false
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+
+  # Stays silent unless a job above failed. DISCORD_WEBHOOK is a repository secret.
+  notify:
+    name: Discord message on failure
+    needs: [analyze]
+    if: ${{ failure() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Post to Discord
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          # Pull requests from forks and Dependabot do not get the secret.
+          if [ -z "$DISCORD_WEBHOOK" ]; then echo "::warning::DISCORD_WEBHOOK is not set, so nothing was sent."; exit 0; fi
+          jobs=$(jq -rn 'env.NEEDS | fromjson | [to_entries[] | select(.value.result == "failure") | .key] | join(", ")')
+          text="❌ **$GITHUB_REPOSITORY**: $GITHUB_WORKFLOW failed on $GITHUB_REF_NAME ($jobs)"
+          link="<$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID>"
+          jq -n --arg text "$text" --arg link "$link" '{content: "\($text)\n\($link)", allowed_mentions: {parse: []}}' |
+            curl -fsS --max-time 20 --retry 3 -H 'Content-Type: application/json' --data @- "$DISCORD_WEBHOOK"
